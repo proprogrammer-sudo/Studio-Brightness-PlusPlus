@@ -37,6 +37,12 @@
 #define IDC_PRESET_COMBO          1402
 #define IDC_HDR_OFF_BTN           1403
 
+// White balance (Options Dialog)
+#define IDC_ADAPTIVE_TONE         1501
+#define IDC_TONE_STRENGTH         1502
+#define IDC_TONE_PERCENT          1503
+#define IDC_TONE_STATUS           1504
+
 // Hotkey IDs
 #define ID_HOTKEY_UP   4001
 #define ID_HOTKEY_DOWN 4002

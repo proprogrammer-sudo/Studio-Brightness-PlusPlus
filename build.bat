@@ -1,4 +1,5 @@
 @echo off
+setlocal
 
 :: Setup Visual Studio environment if not already set
 if not defined INCLUDE (
@@ -17,7 +18,8 @@ if not defined INCLUDE (
     exit /b 1
 )
 
-:: Generate include/version.h from the tag (CI sets SBPP_VERSION) or git (local dev)
+:: Keep the custom build identifiable even when building from an extracted source ZIP.
+if not defined SBPP_VERSION set "SBPP_VERSION=2.2.3-tone.1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\gen-version.ps1"
 if errorlevel 1 exit /b 1
 
@@ -28,6 +30,9 @@ md obj 2>nul
 set CXXFLAGS=/utf-8 /DUNICODE /D_UNICODE -MD -O2 -W4 -Iinclude /std:c++20 /EHsc
 
 :: Compile source files
+cl %CXXFLAGS% -c -Foobj/AdaptiveTone.obj src/AdaptiveTone.cpp
+if errorlevel 1 exit /b 1
+
 cl %CXXFLAGS% -c -Foobj/main.obj src/main.cpp
 if errorlevel 1 exit /b 1
 
@@ -72,7 +77,7 @@ rc -Iinclude -foobj/studio-brightness-plusplus.res studio-brightness-plusplus.rc
 if errorlevel 1 exit /b 1
 
 :: Link everything
-cl -Fe./bin/studio-brightness-plusplus.exe obj/main.obj obj/hid.obj obj/Settings.obj obj/OSDWindow.obj obj/TrayPopup.obj obj/Log.obj obj/LogWindow.obj obj/Updater.obj obj/HdrMonitor.obj obj/PresetConfirm.obj obj/NvHdr.obj obj/orientation.obj obj/als.obj obj/studio-brightness-plusplus.res ^
+cl -Fe./bin/studio-brightness-plusplus.exe obj/main.obj obj/AdaptiveTone.obj obj/hid.obj obj/Settings.obj obj/OSDWindow.obj obj/TrayPopup.obj obj/Log.obj obj/LogWindow.obj obj/Updater.obj obj/HdrMonitor.obj obj/PresetConfirm.obj obj/NvHdr.obj obj/orientation.obj obj/als.obj obj/studio-brightness-plusplus.res ^
     -link /MANIFEST:EMBED /MANIFESTINPUT:studio-brightness-plusplus.manifest ^
     hid.lib setupapi.lib shlwapi.lib wbemuuid.lib comctl32.lib User32.lib Shell32.lib Gdi32.lib ^
     sensorsapi.lib ole32.lib Advapi32.lib gdiplus.lib PortableDeviceGuids.lib ^

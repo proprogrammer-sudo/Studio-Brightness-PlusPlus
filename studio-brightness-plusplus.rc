@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <commctrl.h>
 #include "resource.h"
 #include "version.h"
 
@@ -33,7 +34,7 @@ BEGIN
     END
 END
 
-IDD_OPTIONS DIALOGEX 0, 0, 260, 290
+IDD_OPTIONS DIALOGEX 0, 0, 260, 324
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Options"
 FONT 9, "Segoe UI"
@@ -49,19 +50,26 @@ BEGIN
     COMBOBOX IDC_PRESET_COMBO, 14, 111, 234, 120, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "Turn off HDR", IDC_HDR_OFF_BTN, 14, 128, 70, 12, NOT WS_VISIBLE
 
-    GROUPBOX "Shortcuts", -1, 6, 152, 248, 72
+    GROUPBOX "White balance", -1, 6, 152, 248, 58
+    CONTROL  "Enable simulated True Tone", IDC_ADAPTIVE_TONE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 163, 234, 12
+    LTEXT    "Strength", -1, 14, 179, 38, 10
+    CONTROL  "", IDC_TONE_STRENGTH, "msctls_trackbar32", TBS_NOTICKS | WS_TABSTOP, 54, 177, 162, 14
+    RTEXT    "", IDC_TONE_PERCENT, 218, 179, 28, 10
+    LTEXT    "", IDC_TONE_STATUS, 14, 194, 234, 10, SS_NOPREFIX
 
-    LTEXT   "Increase:", -1, 14, 168, 44, 10
-    CONTROL "", IDC_HOTKEY_UP,   "msctls_hotkey32", WS_TABSTOP | WS_BORDER, 70, 166, 168, 14
+    GROUPBOX "Shortcuts", -1, 6, 216, 248, 54
 
-    LTEXT   "Decrease:", -1, 14, 188, 44, 10
-    CONTROL "", IDC_HOTKEY_DOWN, "msctls_hotkey32", WS_TABSTOP | WS_BORDER, 70, 186, 168, 14
+    LTEXT   "Increase:", -1, 14, 232, 44, 10
+    CONTROL "", IDC_HOTKEY_UP,   "msctls_hotkey32", WS_TABSTOP | WS_BORDER, 70, 230, 168, 14
 
-    LTEXT   "Brightness steps (10-50):", -1, 8, 234, 90, 10
-    EDITTEXT IDC_BRIGHTNESS_STEPS, 100, 232, 32, 14, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
-    CONTROL  "", IDC_BRIGHTNESS_STEPS_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_AUTOBUDDY, 120, 232, 11, 14
+    LTEXT   "Decrease:", -1, 14, 252, 44, 10
+    CONTROL "", IDC_HOTKEY_DOWN, "msctls_hotkey32", WS_TABSTOP | WS_BORDER, 70, 250, 168, 14
 
-    PUSHBUTTON     "Reset to Defaults", IDC_RESET_SHORTCUTS, 8, 256, 100, 14
-    DEFPUSHBUTTON  "Save",              IDOK,                148, 256, 48, 14
-    PUSHBUTTON     "Cancel",            IDCANCEL,            202, 256, 48, 14
+    LTEXT   "Brightness steps (10-50):", -1, 8, 280, 90, 10
+    EDITTEXT IDC_BRIGHTNESS_STEPS, 100, 278, 32, 14, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
+    CONTROL  "", IDC_BRIGHTNESS_STEPS_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_AUTOBUDDY, 120, 278, 11, 14
+
+    PUSHBUTTON     "Reset to Defaults", IDC_RESET_SHORTCUTS, 8, 302, 100, 14
+    DEFPUSHBUTTON  "Save",              IDOK,                148, 302, 48, 14
+    PUSHBUTTON     "Cancel",            IDCANCEL,            202, 302, 48, 14
 END

@@ -6,6 +6,7 @@
 constexpr ULONG kDefaultBrightnessSteps = 10;
 constexpr ULONG kMinBrightnessSteps     = 10;
 constexpr ULONG kMaxBrightnessSteps     = 50;
+constexpr int   kDefaultToneStrength    = 60;
 
 // Custom hotkeys structure
 struct HotkeySpec {
@@ -20,6 +21,10 @@ struct AppSettings {
     // observed; it never rotates the screen at startup on its own.
     std::atomic<bool> autoRotateEnabled{true};
     ULONG             brightnessSteps{10};
+
+    // White balance
+    bool adaptiveToneEnabled{false};
+    int  toneStrength{kDefaultToneStrength};
 
     // User Interface
     bool showOSD{true};

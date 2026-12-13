@@ -27,6 +27,7 @@
 #include "hid.h"
 #include "resource.h"
 #include "Settings.h"
+#include "AdaptiveTone.h"
 #include "OSDWindow.h"
 #include "TrayPopup.h"
 #include "Log.h"
@@ -56,6 +57,8 @@ constexpr wchar_t kWndClass[]          = L"StudioBrightnessClass";
 
 constexpr wchar_t kReleaseUrl[] = L"https://github.com/LitteRabbit-37/Studio-Brightness-PlusPlus/releases";
 constexpr wchar_t kAppVersion[] = SBPP_VERSION_STR;
+// The upstream installer would replace this custom build.
+constexpr bool kUpstreamUpdates = false;
 
 // Update state, filled by the background update-check thread.
 constexpr UINT     WMAPP_UPDATE_READY = WM_APP + 2;
@@ -69,6 +72,8 @@ static UpdateInfo        g_updateInfo;
 
 // HDR state of Apple displays, tracked live. Brightness control is unavailable while HDR is on.
 static std::atomic<bool> g_hdrActive{false};
+static std::atomic<bool> g_toneDisplayReady{false};
+static std::atomic<bool> g_displaySleeping{false};
 
 /* ---------- system tray icon ---------- */
 // Re-add the tray icon when the shell (re)creates the taskbar: Explorer restart, or we
@@ -250,6 +255,7 @@ static void RefreshHdrState() {
 }
 
 static void StartUpdateCheck(bool manual) {
+	if (!kUpstreamUpdates) return;
 	bool expected = false;
 	if (!g_updateChecking.compare_exchange_strong(expected, true)) return; // a check is already running
 	std::thread([manual]() {
@@ -265,6 +271,7 @@ static void StartUpdateCheck(bool manual) {
 }
 
 static void StartUpdateInstall() {
+	if (!kUpstreamUpdates) return;
 	UpdateInfo info;
 	{
 		std::lock_guard<std::mutex> lk(g_updateMutex);
@@ -669,8 +676,19 @@ static void getDlgHotkey(HWND d, int ctrlId, HotkeySpec &out) {
 	out = {mods, vk};
 }
 
+static void updateTonePercent(HWND d) {
+	int strength = (int)SendDlgItemMessageW(d, IDC_TONE_STRENGTH, TBM_GETPOS, 0, 0);
+	SetDlgItemTextW(d, IDC_TONE_PERCENT, (std::to_wstring(strength) + L"%").c_str());
+}
+
+static void setDlgTone(HWND d, bool enabled, int strength) {
+	CheckDlgButton(d, IDC_ADAPTIVE_TONE, enabled ? BST_CHECKED : BST_UNCHECKED);
+	EnableWindow(GetDlgItem(d, IDC_TONE_STRENGTH), enabled);
+	SendDlgItemMessageW(d, IDC_TONE_STRENGTH, TBM_SETPOS, TRUE, strength);
+	updateTonePercent(d);
+}
+
 INT_PTR CALLBACK OptionsDlgProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
-	UNREFERENCED_PARAMETER(lp);
 	switch (msg) {
 	case WM_INITDIALOG: {
 		CheckDlgButton(d, IDC_AUTO_BRIGHTNESS, g_settings.autoAdjustEnabled.load() ? BST_CHECKED : BST_UNCHECKED);
@@ -707,6 +725,11 @@ INT_PTR CALLBACK OptionsDlgProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
 		setDlgHotkey(d, IDC_HOTKEY_DOWN, g_settings.hkDown);
 		SendDlgItemMessageW(d, IDC_BRIGHTNESS_STEPS_SPIN, UDM_SETRANGE32, kMinBrightnessSteps, kMaxBrightnessSteps);
 		SendDlgItemMessageW(d, IDC_BRIGHTNESS_STEPS_SPIN, UDM_SETPOS32, 0, g_settings.brightnessSteps);
+
+		SendDlgItemMessageW(d, IDC_TONE_STRENGTH, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
+		setDlgTone(d, g_settings.adaptiveToneEnabled, g_settings.toneStrength);
+		SetDlgItemTextW(d, IDC_TONE_STATUS, AdaptiveTone::Status().c_str());
+		SetTimer(d, IDC_TONE_STATUS, 1000, nullptr);
 
 		// Color preset combo for the active display. Under HDR only the main "Apple XDR Display"
 		// presets stay listed (the only ones compatible with HDR): switching between those is
@@ -772,9 +795,28 @@ INT_PTR CALLBACK OptionsDlgProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
 		}
 		return TRUE;
 	}
+	case WM_TIMER:
+		if (wp == IDC_TONE_STATUS) {
+			SetDlgItemTextW(d, IDC_TONE_STATUS, AdaptiveTone::Status().c_str());
+			return TRUE;
+		}
+		break;
+	case WM_DESTROY:
+		KillTimer(d, IDC_TONE_STATUS);
+		break;
+	case WM_HSCROLL:
+		if ((HWND)lp == GetDlgItem(d, IDC_TONE_STRENGTH)) {
+			updateTonePercent(d);
+			return TRUE;
+		}
+		break;
 	case WM_COMMAND: {
 		WORD id   = LOWORD(wp);
 		WORD code = HIWORD(wp);
+		if (id == IDC_ADAPTIVE_TONE && code == BN_CLICKED) {
+			EnableWindow(GetDlgItem(d, IDC_TONE_STRENGTH), IsDlgButtonChecked(d, IDC_ADAPTIVE_TONE) == BST_CHECKED);
+			return TRUE;
+		}
 		if (id == IDC_ENABLE_HOTKEYS && code == BN_CLICKED) {
 			BOOL en = IsDlgButtonChecked(d, IDC_ENABLE_HOTKEYS) == BST_CHECKED;
 			EnableWindow(GetDlgItem(d, IDC_HOTKEY_UP), en);
@@ -795,6 +837,7 @@ INT_PTR CALLBACK OptionsDlgProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
 			return TRUE;
 		}
 		if (id == IDC_RESET_SHORTCUTS && code == BN_CLICKED) {
+			setDlgTone(d, false, kDefaultToneStrength);
 			CheckDlgButton(d, IDC_ENABLE_HOTKEYS, BST_UNCHECKED);
 			EnableWindow(GetDlgItem(d, IDC_HOTKEY_UP), FALSE);
 			EnableWindow(GetDlgItem(d, IDC_HOTKEY_DOWN), FALSE);
@@ -821,9 +864,12 @@ INT_PTR CALLBACK OptionsDlgProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
 
 			ULONG steps            = (ULONG)SendDlgItemMessageW(d, IDC_BRIGHTNESS_STEPS_SPIN, UDM_GETPOS32, 0, 0);
 			g_settings.brightnessSteps = std::clamp(steps, kMinBrightnessSteps, kMaxBrightnessSteps);
+			g_settings.adaptiveToneEnabled = (IsDlgButtonChecked(d, IDC_ADAPTIVE_TONE) == BST_CHECKED);
+			g_settings.toneStrength = (int)SendDlgItemMessageW(d, IDC_TONE_STRENGTH, TBM_GETPOS, 0, 0);
 			g_settings.Save();
 			g_settings.SetStartup(g_settings.runAtStartup);
 			orient_set_enabled(g_settings.autoRotateEnabled.load());
+			AdaptiveTone::Configure(g_settings.adaptiveToneEnabled, g_settings.toneStrength);
 
 			// Apply the chosen color preset to the active display, then prompt to keep or auto-revert.
 			// Not persisted: a preset resets to the default at startup, changed only by hand here.
@@ -913,13 +959,25 @@ static void scheduleReapply(HWND h) {
 	SetTimer(h, ID_REAPPLY_TIMER, 3000, nullptr);
 }
 
+static void stopSensorThread();
+
 LRESULT CALLBACK HiddenWndProc(HWND h, UINT m, WPARAM wParam, LPARAM lParam) {
+	if (m == WM_ENDSESSION && wParam) {
+		stopSensorThread();
+		return 0;
+	}
+	if (m == WM_POWERBROADCAST && (wParam == PBT_APMSUSPEND || wParam == PBT_APMRESUMEAUTOMATIC)) {
+		g_displaySleeping.store(wParam == PBT_APMSUSPEND);
+		AdaptiveTone::Reconnect();
+		return TRUE;
+	}
 	if (g_wmTaskbarCreated && m == g_wmTaskbarCreated) {
 		AddNotificationIcon(h);
 		return 0;
 	}
 	if (m == WM_DISPLAYCHANGE) {
 		RefreshHdrState();
+		AdaptiveTone::Reconnect();
 		scheduleReapply(h);
 		return 0;
 	}
@@ -930,8 +988,11 @@ LRESULT CALLBACK HiddenWndProc(HWND h, UINT m, WPARAM wParam, LPARAM lParam) {
 		auto *ps = (const POWERBROADCAST_SETTING *)lParam;
 		if (ps && IsEqualGUID(ps->PowerSetting, GUID_CONSOLE_DISPLAY_STATE) && ps->DataLength >= sizeof(DWORD)) {
 			DWORD state = *(const DWORD *)ps->Data;
-			if (state == 1 && lastState != 1)
+			g_displaySleeping.store(state == 0);
+			if (state == 1 && lastState != 1) {
+				AdaptiveTone::Reconnect();
 				scheduleReapply(h);
+			}
 			lastState = state;
 		}
 		return TRUE;
@@ -1084,24 +1145,26 @@ LRESULT CALLBACK HiddenWndProc(HWND h, UINT m, WPARAM wParam, LPARAM lParam) {
 			AppendMenuW(hMenu, rotFlags, IDM_TOGGLE_ROTATE, L"Automatic Rotate");
 			AppendMenuW(hMenu, MF_STRING, IDM_OPTIONS, L"Options...");
 			AppendMenuW(hMenu, MF_STRING, IDM_SHOW_LOGS, L"Logs...");
-			if (g_updateAvailable.load()) {
-				std::wstring lbl;
-				{
-					std::lock_guard<std::mutex> lk(g_updateMutex);
-					lbl = L"Install update " + g_updateInfo.version;
+			if (kUpstreamUpdates) {
+				if (g_updateAvailable.load()) {
+					std::wstring lbl;
+					{
+						std::lock_guard<std::mutex> lk(g_updateMutex);
+						lbl = L"Install update " + g_updateInfo.version;
+					}
+					AppendMenuW(hMenu, MF_STRING, IDM_INSTALL_UPDATE, lbl.c_str());
+				} else {
+					AppendMenuW(hMenu, MF_STRING, IDM_CHECK_UPDATE, L"Check update");
 				}
-				AppendMenuW(hMenu, MF_STRING, IDM_INSTALL_UPDATE, lbl.c_str());
-			} else {
-				AppendMenuW(hMenu, MF_STRING, IDM_CHECK_UPDATE, L"Check update");
+				HMENU hChannel = CreatePopupMenu();
+				AppendMenuW(hChannel, MF_STRING | (g_settings.updateChannel == 0 ? MF_CHECKED : 0),
+				            IDM_CHANNEL_STABLE, L"Stable only");
+				AppendMenuW(hChannel, MF_STRING | (g_settings.updateChannel == 1 ? MF_CHECKED : 0),
+				            IDM_CHANNEL_BETA, L"Include betas");
+				AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hChannel, L"Update channel");
 			}
-			HMENU hChannel = CreatePopupMenu();
-			AppendMenuW(hChannel, MF_STRING | (g_settings.updateChannel == 0 ? MF_CHECKED : 0),
-			            IDM_CHANNEL_STABLE, L"Stable only");
-			AppendMenuW(hChannel, MF_STRING | (g_settings.updateChannel == 1 ? MF_CHECKED : 0),
-			            IDM_CHANNEL_BETA, L"Include betas");
-			AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hChannel, L"Update channel");
-			wchar_t versionLabel[40];
-			swprintf_s(versionLabel, L"Version %s", kAppVersion);
+			wchar_t versionLabel[80];
+			swprintf_s(versionLabel, L"Version %s  /  Adaptive Tone", kAppVersion);
 			AppendMenuW(hMenu, MF_STRING | MF_DISABLED | MF_GRAYED, IDM_VERSION_INFO, versionLabel);
 			AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 			AppendMenuW(hMenu, MF_STRING, IDM_EXIT, L"Quit");
@@ -1197,7 +1260,9 @@ static void startSensorThread() {
 		while (WaitForSingleObject(g_sensorStop, 250) == WAIT_TIMEOUT) {
 			orient_watch_tick();
 			als_watch_tick();
+			AdaptiveTone::Poll(g_toneDisplayReady.load() && !g_displaySleeping.load(), g_hdrActive.load());
 		}
+		AdaptiveTone::Shutdown(g_hdrActive.load());
 	});
 }
 
@@ -1322,6 +1387,10 @@ void startWorker() {
 					if (added)
 						ReapplyBrightness(L"display found");
 				}
+
+				// Pair one Gen 2 Studio Display with the single Apple desktop output.
+				g_toneDisplayReady.store(g_displays.size() == 1 && g_displays[0].type == DisplayType::StudioDisplay2
+				                         && !g_displays[0].activePresetLocksBrightness());
 
 				// Displays powered back on (sleep, monitor standby) or reconfigured: same reason.
 				if (g_reapplyRequested.exchange(false))
@@ -1453,16 +1522,19 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 	// raw-HID ALS has to be up and carrying a real sample by then.
 	orient_watch_init(g_settings.autoRotateEnabled.load()); // discover Apple orientation sensors (MI_09)
 	als_watch_init();                           // discover Apple raw-HID ALS (MI_08 illuminance)
-	startSensorThread();                        // poll both off the UI thread
+	AdaptiveTone::Configure(g_settings.adaptiveToneEnabled, g_settings.toneStrength);
+	startSensorThread();                        // poll off the UI thread
 	startWorker();
 
 	// Check for updates shortly after launch, then once a day.
-	SetTimer(h, ID_UPDATE_TIMER, 24 * 60 * 60 * 1000, nullptr);
+	if (kUpstreamUpdates) {
+		SetTimer(h, ID_UPDATE_TIMER, 24 * 60 * 60 * 1000, nullptr);
+		StartUpdateCheck(false);
+	}
 	SetTimer(h, ID_HDR_TIMER, 2000, nullptr);   // poll HDR; also refreshed on WM_DISPLAYCHANGE
 	RefreshHdrState();
 	NvapiLogHdrState(L"startup");
 	HdrLogAppleOutputs(L"startup");
-	StartUpdateCheck(false);
 
 	MSG msg;
 	while (GetMessage(&msg, nullptr, 0, 0)) {
